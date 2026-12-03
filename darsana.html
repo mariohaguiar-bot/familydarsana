@@ -924,6 +924,11 @@ const WORKER_URL = "https://calm-silence-6dbb.mario-h-aguiar.workers.dev";
 // Claude models — change here when Anthropic retires a model
 const CLAUDE_MODEL = "claude-sonnet-5-5";
 const CLAUDE_FAST_MODEL = "claude-haiku-5-5";
+// Sonnet 5.5 thinks before answering by default; "between_tools" turns that off
+// so replies are fast and the full token budget goes to the answer.
+const CLAUDE_THINKING = {type:"between_tools"};
+// Join all text blocks of a reply (skips thinking or other non-text blocks).
+function claudeText(d){return (d&&Array.isArray(d.content)?d.content:[]).filter(b=>b&&b.type==="text").map(b=>b.text).join("");}
 
 async function kvGetUser(username){
   try{
@@ -1503,7 +1508,7 @@ async function generateWisdomReflection(selectedLevel, tradition, mins, conversa
 
   try{
     const r=await fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:300,
+      body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:300,
         system:`You are Darśana writing a private post-session notebook entry. You must do two things:
 
 1. INFER ACTUAL EXPERIENCE LEVEL: Based on the practitioner's questions and responses, assess their actual meditation experience level — regardless of which level they selected. The four levels are: Beginner (new to stillness, body-based), Moderate (years of practice, prana felt), Advanced (sushumna accessible, samadhi touches), Awakened (pure awareness rests as itself). A practitioner may select Advanced but reveal Beginner experience through their questions. Be honest.
@@ -1516,7 +1521,7 @@ Respond in this exact JSON format:
 No other text.`,
         messages:[{role:"user",content:`Selected level: ${levelLabel}. Tradition: ${tradLabel}. Duration: ${mins>0?mins+" minutes":"free"}.\n\n${convSummary}`}]})});
     const d=await r.json();
-    const raw=(d.content?.[0]?.text||"").trim();
+    const raw=(claudeText(d)||"").trim();
     try{
       const parsed=JSON.parse(raw.replace(/```json|```/g,"").trim());
       if(parsed.reflection){
@@ -1579,7 +1584,7 @@ async function generateInquiryReflection(tradition, conversation){
   const convSummary=conversation.map(m=>m.role.toUpperCase()+": "+m.content.slice(0,300)).join("\n");
   try{
     const r=await fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:350,
+      body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:350,
         system:`You are Darśana writing a private notebook entry after an inquiry conversation. Produce two outputs in JSON:
 
 1. "reflection": 2-3 sentences (max 80 words) on: which teachings or concepts most engaged this practitioner, what depth of inquiry they showed, and one thing to explore more deeply next time.
@@ -1595,7 +1600,7 @@ Respond ONLY in this JSON format:
 No other text.`,
         messages:[{role:"user",content:`Tradition: ${tradLabel}.\n\nCONVERSATION:\n${convSummary}`}]})});
     const d=await r.json();
-    const raw=(d.content?.[0]?.text||"").trim();
+    const raw=(claudeText(d)||"").trim();
     try{
       const parsed=JSON.parse(raw.replace(/```json|```/g,"").trim());
       if(parsed.reflection){
@@ -1977,9 +1982,9 @@ async function sendMsg(){
   renderMessages();addTyping();
   try{
     const r=await fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:1400,system:chatSystem(chatTrad),messages})});
+      body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:1400,system:chatSystem(chatTrad),messages})});
     const d=await r.json();removeTyping();
-    messages.push({role:"assistant",content:d.content?.[0]?.text||"Unable to respond."});renderMessages();
+    messages.push({role:"assistant",content:claudeText(d)||"Unable to respond."});renderMessages();
   }catch(e){removeTyping();messages.push({role:"assistant",content:"Something went wrong."});renderMessages();}
 }
 
@@ -2017,14 +2022,14 @@ async function genMeditation(){
   try{
     const r=await Promise.race([
       fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:tokens,
+        body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:tokens,
           system:medSystem(medLevel,medTrad,timerMins),
           messages:[{role:"user",content:"Guided meditation for a "+medLevel+" practitioner. Tradition: "+(medTrad==="all"?"all five traditions":getTM(medTrad).full)+"."+(timerMins>0?" Target: "+timerMins+" minutes.":"")}]})}),
       new Promise((_,rej)=>setTimeout(()=>rej(new Error("Timed out")),50000))
     ]);
     const d=await r.json();
     if(d.error)throw new Error(d.error.message);
-    medText=d.content?.[0]?.text||"";if(!medText)throw new Error("Empty response");
+    medText=claudeText(d)||"";if(!medText)throw new Error("Empty response");
     document.getElementById("med-ready-label").textContent=getLM(medLevel).label+" guidance ready"+(timerMins>0?" · "+timerMins+" min":"");
     document.getElementById("med-text-preview").textContent=medText.replace(/\.{3,}/g," · · · ");
     document.getElementById("med-result").style.display="block";
@@ -2735,11 +2740,11 @@ async function enterDhyana(){
   let checkIns=[];
   try{
     const r=await fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:200,
+      body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:200,
         system:checkInSystem(medLevel,medTrad),
         messages:[{role:"user",content:"Generate the 3 check-in phrases now."}]})});
     const d=await r.json();
-    const raw=(d.content?.[0]?.text||"").trim();
+    const raw=(claudeText(d)||"").trim();
     const arr=JSON.parse(raw.replace(/```json|```/g,"").trim());
     if(Array.isArray(arr))checkIns=arr.slice(0,3);
   }catch(e){
@@ -2986,14 +2991,14 @@ async function siAnswered(){
   try{
     const r=await fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{
       method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:120,
+      body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:120,
         system:`You are Darśana. The practitioner has indicated their inquiry is complete. 
 Offer a single short blessing — one or two sentences only. Warm, luminous, non-religious. 
 Something that honors the inquiry and the stillness now present. No questions. No follow-up. 
 Speak as if sealing a sacred space.`,
         messages:[{role:"user",content:"The inquiry is complete."}]})});
     const d=await r.json();
-    const blessing=(d.content?.[0]?.text||"May what was seen here continue to illuminate the path.").trim();
+    const blessing=(claudeText(d)||"May what was seen here continue to illuminate the path.").trim();
     body.removeChild(loadDiv);
 
     // Show blessing
@@ -3090,11 +3095,11 @@ async function sendSI(){
   try{
     const r=await fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{
       method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:300,
+      body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:300,
         system:siSystem(),
         messages:siMessages})});
     const d=await r.json();
-    const reply=(d.content?.[0]?.text||"").trim();
+    const reply=(claudeText(d)||"").trim();
     body.removeChild(loadDiv);
 
     siMessages.push({role:"assistant",content:reply});
@@ -3322,14 +3327,14 @@ async function genAsana(){
   try{
     const r=await Promise.race([
       fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:900,
+        body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:900,
           system:asanaSystem(asanaSelected,asanaLevel),
           messages:[{role:"user",content:`Give oral instructions for ${asanaSelected} at Iyengar Level ${asanaLevel}.`}]})}),
       new Promise((_,rej)=>setTimeout(()=>rej(new Error("Timed out")),45000))
     ]);
     const d=await r.json();
     if(d.error)throw new Error(d.error.message);
-    asanaText=d.content?.[0]?.text||"";
+    asanaText=claudeText(d)||"";
     if(!asanaText)throw new Error("Empty response");
     document.getElementById("asana-ready-label").textContent=`Level ${asanaLevel} · ${asanaSelected.split(" (")[0]}`;
     const ytLinkA=currentYtId?'\n\n<a href="'+ytFullUrl(currentYtId)+'" target="_blank" rel="noopener" style="color:#3a9870;font-size:11px;font-style:normal;text-decoration:none;border-bottom:1px dotted #3a9870">▶ Watch reference video on YouTube</a>':"";
@@ -3510,14 +3515,14 @@ async function genClass(){
   try{
     const r=await Promise.race([
       fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:1200,
+        body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:1200,
           system:classBuilderSystem(asanaLevel,classFocuses,poseCount),
           messages:[{role:"user",content:"Build the class sequence now."}]})}),
       new Promise((_,rej)=>setTimeout(()=>rej(new Error("Timed out")),45000))
     ]);
     const d=await r.json();
     if(d.error)throw new Error(d.error.message);
-    const raw=d.content?.[0]?.text||"";
+    const raw=claudeText(d)||"";
     const jsonMatch=raw.match(/\[[\s\S]*\]/);
     if(!jsonMatch)throw new Error("Could not parse class sequence");
     const poses=JSON.parse(jsonMatch[0]);
@@ -3685,12 +3690,12 @@ async function cpvListenToggle(){
       const sysPrompt=specialSystem||poseInstructionSystem(pose.name,asanaLevel);
       const maxTok=specialSystem?300:400;
       const r=await fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:maxTok,
+        body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:maxTok,
           system:sysPrompt,
           messages:[{role:"user",content:"Instructions for "+pose.name}]})});
       if(mySession!==cpvSession){isSpeaking=false;return;}
       const d=await r.json();
-      pose.instructions=d.content?.[0]?.text||"";
+      pose.instructions=claudeText(d)||"";
       const genYtId=loadYtForPose(pose.name);
       const genYtLink=genYtId?'<br><br><a href="'+ytFullUrl(genYtId)+'" target="_blank" rel="noopener" style="color:#7aaa80;font-size:11px;font-style:normal;text-decoration:none;border-bottom:1px dotted #7aaa80">▶ Watch reference video on YouTube</a>':"";
       document.getElementById("cpv-text").innerHTML=escHtml(pose.instructions.replace(/\[STAGE[123]\]\s*/g,"").replace(/\.{3,}/g," · · · "))+genYtLink;
@@ -4322,11 +4327,11 @@ async function submitPostSession(){
   psSetMicState("thinking");
   try{
     const r=await fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:800,
+      body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:800,
         system:postSessionContext?.system||BASE_SYSTEM,
         messages:psConversation})});
     const d=await r.json();
-    const answer=d.content?.[0]?.text||"Something went wrong.";
+    const answer=claudeText(d)||"Something went wrong.";
     psConversation.push({role:"assistant",content:answer});
     psAddBubble("assistant",answer);
     // Speak the answer automatically
@@ -4943,11 +4948,11 @@ Keep all responses under 30 words. Be warm but brief.`;
 
   try{
     const r=await fetch("https://calm-silence-6dbb.mario-h-aguiar.workers.dev?target=anthropic",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:300,
+      body:JSON.stringify({model:CLAUDE_MODEL,thinking:CLAUDE_THINKING,max_tokens:300,
         system:systemPrompt,
         messages:messages.length?messages:[{role:"user",content:"Begin."}]})});
     const d=await r.json();
-    const text=(d.content?.[0]?.text||"").trim();
+    const text=(claudeText(d)||"").trim();
 
     if(text.includes("[ASSESSMENT COMPLETE]")){
       const jsonMatch=text.match(/\{[\s\S]*?\}/);
